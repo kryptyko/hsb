@@ -241,6 +241,45 @@ install_wdservice() {
     sudo bash dwagent.sh -console
     echo "WDSERVICE instalado correctamente."
 }
+
+# Función para configurar actualizaciones automáticas
+configure_auto_updates() {
+    echo "--- Iniciando configuración de actualizaciones automáticas ---"
+
+    # 1. Instalar el paquete si no existe
+    apt-get update
+    apt-get install -y unattended-upgrades
+
+    # 2. Crear el archivo de configuración con el BLACKLIST del Kernel
+    # Usamos 'cat' para escribir el archivo completo de una sola vez
+    cat > /etc/apt/apt.conf.d/50unattended-upgrades <<EOF
+Unattended-Upgrade::Allowed-Origins {
+    "\${distro_id}:\${distro_codename}-security";
+    "\${distro_id}:\${distro_codename}-updates";
+};
+
+Unattended-Upgrade::Package-Blacklist {
+    "linux-image-.*";
+    "linux-headers-.*";
+    "linux-modules-.*";
+    "linux-generic";
+    "linux-signed-image-.*";
+    "linux-firmware";
+};
+EOF
+
+    echo "Configuración de Blacklist aplicada (Kernel bloqueado)."
+
+    # 3. Activar la periodicidad (Diaria)
+    cat > /etc/apt/apt.conf.d/20auto-upgrades <<EOF
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+APT::Periodic::AutocleanInterval "7";
+EOF
+
+    echo "Periodicidad activada (Diaria)."
+    echo "--- ¡Listo! El sistema se actualizará solo, sin tocar el Kernel ---"
+}
 # Menú de selección de opciones
 cmd=(dialog --separate-output --checklist "Elige un opcion:" 22 76 16)
 options=(0 "Actualizar Script" off
@@ -259,6 +298,7 @@ options=(0 "Actualizar Script" off
          13 "monitorear si esta montada una unidad" off
          14 "montar unidad despues de la red" off
          15 "Instalar WDSERVICE" off
+         16 "Configurar actualizaciones automáticas" off
          )
 
 choices=$("${cmd[@]}" "${options[@]}" 2>&1 >/dev/tty)
@@ -283,5 +323,6 @@ do
         13) create_automount_script ;;
         14) mount_after_network ;;
         15) install_wdservice ;;
+        16) configure_auto_updates ;;
     esac
 done
