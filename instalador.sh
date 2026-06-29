@@ -280,8 +280,447 @@ EOF
     echo "Periodicidad activada (Diaria)."
     echo "--- ¡Listo! El sistema se actualizará solo, sin tocar el Kernel ---"
 }
+# Función para instalar Microsoft Office 365
+install_office() {
+    echo "--- Iniciando instalación de Microsoft Office 365 ---"
+
+    # 1. Validaciones previas (Pre-checks)
+    # 1.1. Verificar distribución basada en Debian/Ubuntu
+    if ! command -v apt-get &> /dev/null || ! command -v dpkg &> /dev/null; then
+        echo "Error: Este script de instalación solo es compatible con distribuciones basadas en Debian/Ubuntu."
+        return 1
+    fi
+
+    # Asegurar rsync para ver el progreso de copiado
+    if ! command -v rsync &> /dev/null; then
+        echo "Instalando rsync para mostrar progreso de la copia..."
+        sudo apt-get update && sudo apt-get install -y rsync
+    fi
+
+    # 1.2. Solicitar el usuario objetivo para el prefijo de Office
+    read -p "Ingrese el nombre del usuario de Linux que usará Office 365 (ej: krypto): " target_user
+    if [ -z "$target_user" ]; then
+        echo "Error: El nombre de usuario no puede estar vacío."
+        return 1
+    fi
+
+    # Verificar si el usuario ingresado existe en el sistema
+    if ! id "$target_user" &>/dev/null; then
+        echo "Error: El usuario '$target_user' no existe en este sistema."
+        return 1
+    fi
+
+    if [ "$target_user" = "root" ]; then
+        TARGET_HOME="/root"
+    else
+        TARGET_HOME="/home/$target_user"
+    fi
+
+    # 1.3. Verificar espacio libre en disco (mínimo 10 GB en $TARGET_HOME)
+    FREE_KB=$(df -P "$TARGET_HOME" | awk 'NR==2 {print $4}')
+    if [ "$FREE_KB" -lt 10485760 ]; then
+        echo "Error: Se requieren al menos 10 GB de espacio libre en el disco principal ($TARGET_HOME)."
+        echo "Espacio libre actual: $((FREE_KB / 1024 / 1024)) GB."
+        return 1
+    fi
+
+    # 1.4. Definir directorio de trabajo temporal en /tmp
+    WORK_DIR="/tmp/office_setup"
+    sudo mkdir -p "$WORK_DIR"
+    sudo chmod 777 "$WORK_DIR"
+
+    DEB_FILE="$WORK_DIR/winecx.deb"
+    ZIP_FILE="$WORK_DIR/MSO365.zip"
+
+    # 2. Control y Descarga de Archivos
+    # 2.1. Comprobar / Copiar / Descargar winecx.deb
+    if [ -f "$DEB_FILE" ]; then
+        echo "winecx.deb ya existe en la carpeta temporal de instalación."
+    elif [ -f "./winecx.deb" ]; then
+        echo "winecx.deb encontrado en la carpeta actual. Copiando a temporal..."
+        sudo rsync -ah --progress "./winecx.deb" "$DEB_FILE"
+        sudo chmod 666 "$DEB_FILE"
+    else
+        # Intentar copiar desde NAS por red local
+        echo "winecx.deb no encontrado localmente. Intentando copiar desde NAS..."
+        sudo mkdir -p /mnt/nas_temp
+        if sudo mount -t cifs "//10.0.0.223/datos" /mnt/nas_temp -o user=administrador,password=administrattor1.,vers=1.0,ro 2>/dev/null; then
+            if [ -f "/mnt/nas_temp/winecx.deb" ]; then
+                echo "Copiando winecx.deb desde el NAS..."
+                sudo rsync -ah --progress "/mnt/nas_temp/winecx.deb" "$DEB_FILE"
+            elif [ -f "/mnt/nas_temp/OFFICE365/winecx.deb" ]; then
+                echo "Copiando winecx.deb desde el NAS (OFFICE365/)..."
+                sudo rsync -ah --progress "/mnt/nas_temp/OFFICE365/winecx.deb" "$DEB_FILE"
+            elif [ -f "/mnt/nas_temp/Office365/winecx.deb" ]; then
+                echo "Copiando winecx.deb desde el NAS (Office365/)..."
+                sudo rsync -ah --progress "/mnt/nas_temp/Office365/winecx.deb" "$DEB_FILE"
+            fi
+            sudo umount /mnt/nas_temp
+        fi
+
+        # Si aún no existe, descargar desde internet
+        if [ ! -f "$DEB_FILE" ]; then
+            echo "winecx.deb no disponible en red local. Descargando de internet..."
+            sudo curl -u "office:Office753159." -L "https://hospitalsanbernardo.com.ar/OFFICE365/winecx.deb" -o "$DEB_FILE"
+        fi
+        sudo chmod 666 "$DEB_FILE"
+    fi
+
+    # 2.2. Comprobar / Copiar / Descargar MSO365.zip
+    if [ -f "$ZIP_FILE" ]; then
+        echo "MSO365.zip ya existe en la carpeta temporal de instalación."
+    elif [ -f "./MSO365.zip" ]; then
+        echo "MSO365.zip encontrado en la carpeta actual. Copiando a temporal..."
+        sudo rsync -ah --progress "./MSO365.zip" "$ZIP_FILE"
+        sudo chmod 666 "$ZIP_FILE"
+    else
+        # Intentar copiar desde NAS por red local
+        echo "MSO365.zip no encontrado localmente. Intentando copiar desde NAS..."
+        sudo mkdir -p /mnt/nas_temp
+        if sudo mount -t cifs "//10.0.0.223/datos" /mnt/nas_temp -o user=administrador,password=administrattor1.,vers=1.0,ro 2>/dev/null; then
+            if [ -f "/mnt/nas_temp/MSO365.zip" ]; then
+                echo "Copiando MSO365.zip desde el NAS..."
+                sudo rsync -ah --progress "/mnt/nas_temp/MSO365.zip" "$ZIP_FILE"
+            elif [ -f "/mnt/nas_temp/OFFICE365/MSO365.zip" ]; then
+                echo "Copiando MSO365.zip desde el NAS (OFFICE365/)..."
+                sudo rsync -ah --progress "/mnt/nas_temp/OFFICE365/MSO365.zip" "$ZIP_FILE"
+            elif [ -f "/mnt/nas_temp/Office365/MSO365.zip" ]; then
+                echo "Copiando MSO365.zip desde el NAS (Office365/)..."
+                sudo rsync -ah --progress "/mnt/nas_temp/Office365/MSO365.zip" "$ZIP_FILE"
+            fi
+            sudo umount /mnt/nas_temp
+        fi
+
+        # Si aún no existe, descargar desde internet
+        if [ ! -f "$ZIP_FILE" ]; then
+            echo "MSO365.zip no disponible en red local. Descargando de internet (esto puede demorar)..."
+            sudo curl -u "office:Office753159." -L "https://hospitalsanbernardo.com.ar/OFFICE365/MSO365.zip" -o "$ZIP_FILE"
+        fi
+        sudo chmod 666 "$ZIP_FILE"
+    fi
+
+    # 3. Preparación e Instalación
+    cd "$WORK_DIR"
+
+    # Asegurar unzip
+    if ! command -v unzip &> /dev/null; then
+        echo "Instalando unzip para descomprimir los archivos..."
+        sudo apt-get update && sudo apt-get install -y unzip
+    fi
+
+    echo "Descomprimiendo MSO365.zip en directorio temporal..."
+    sudo unzip -o MSO365.zip
+
+    # Habilitar soporte de 32 bits
+    echo "Habilitando arquitectura i386..."
+    sudo dpkg --add-architecture i386
+    sudo apt update
+
+    # Instalar dependencias del sistema
+    echo "Instalando dependencias necesarias (esto puede tardar)..."
+    sudo apt install -y build-essential gcc-multilib g++-multilib flex bison || true
+    sudo apt install -y git wget curl pkg-config gettext || true
+    sudo apt install -y cups-daemon cups-client printer-driver-all system-config-printer cups-pdf printer-driver-cups-pdf || true
+    sudo apt install -y msitools || true
+    sudo apt install -y clang lld || true
+    sudo apt install -y libc6:i386 libgcc1:i386 libstdc++6:i386 || true
+    sudo apt install -y libfreetype6:i386 libx11-6:i386 libxext6:i386 libxrender1:i386 libxrandr2:i386 || true
+    sudo apt install -y libfreetype6:i386 || true
+    sudo apt install -y winbind samba-common samba-libs gnutls-bin || true
+    
+    # Pre-aceptar licencia de MS Core Fonts
+    echo "ttf-mscorefonts-installer msttcorefonts/accepted-mscorefonts-eula select true" | sudo debconf-set-selections
+    sudo apt install -y ttf-mscorefonts-installer || true
+    
+    sudo apt install -y wine32:i386 || true
+    sudo apt install -y winetricks || true
+
+    # Instalar winecx
+    echo "Instalando motor Winecx..."
+    cd "$WORK_DIR"
+    sudo dpkg -i winecx.deb || true
+    sudo apt install -f -y || true
+
+    # Copiar Prefijo Office a Home del usuario objetivo
+    echo "Copiando prefijo de Office 365 (esto puede tomar un momento)..."
+    sudo mkdir -p "$TARGET_HOME"
+    sudo rsync -ah --progress "$WORK_DIR/MSO365/.Microsoft_Office_365" "$TARGET_HOME/"
+    sudo chown -R "$target_user:$target_user" "$TARGET_HOME/.Microsoft_Office_365"
+    sudo chmod -R u+rwX "$TARGET_HOME/.Microsoft_Office_365"
+
+    # Copiar iconos
+    echo "Copiando iconos..."
+    sudo mkdir -p /usr/share/icons/hicolor/256x256/apps
+    sudo cp "$WORK_DIR/MSO365/Office2016Icons/"*365.svg /usr/share/icons/hicolor/256x256/apps/
+    sudo gtk-update-icon-cache /usr/share/icons/hicolor/
+
+    # Crear lanzadores
+    echo "Creando lanzadores..."
+    sudo mkdir -p /opt/winecx/launchers
+    sudo chmod 755 /opt/winecx/launchers
+
+    create_launcher() {
+        local name="$1"
+        local exe="$2"
+
+        sudo tee "/opt/winecx/launchers/${name}.sh" > /dev/null <<EOF
+#!/bin/bash
+set -e
+export PATH="/opt/winecx/bin:\$PATH"
+export WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365"
+export LANG=C.UTF-8
+export WINEDEBUG=-all
+
+app="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\${exe}"
+/opt/winecx/bin/wineserver -p >/dev/null 2>&1 || true
+
+if [ \$# -eq 0 ]; then
+    exec /opt/winecx/bin/wine "\$app"
+else
+    for file in "\$@"; do
+        fullpath=\$(realpath "\$file")
+        winpath="Z:\${fullpath//\//\\\\}"
+        /opt/winecx/bin/wine "\$app" "\$winpath"
+    done
+fi
+EOF
+
+        sudo chmod +x "/opt/winecx/launchers/${name}.sh"
+    }
+
+    create_launcher "word365" "WINWORD.EXE"
+    sudo tee /usr/share/applications/word365.desktop > /dev/null <<EOF
+[Desktop Entry]
+Name=Microsoft Word 365
+Comment=Procesador de textos de Microsoft Office 365
+Exec=/opt/winecx/launchers/word365.sh %F
+Type=Application
+StartupNotify=true
+Terminal=false
+Icon=Word365
+Categories=Office;WordProcessor;
+MimeType=application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.ms-word.document.macroEnabled.12;application/rtf;text/plain;
+EOF
+
+    create_launcher "excel365" "EXCEL.EXE"
+    sudo tee /usr/share/applications/excel365.desktop > /dev/null <<EOF
+[Desktop Entry]
+Name=Microsoft Excel 365
+Comment=Hoja de cálculo de Microsoft Office 365
+Exec=/opt/winecx/launchers/excel365.sh %F
+Type=Application
+StartupNotify=true
+Terminal=false
+Icon=Excel365
+Categories=Office;Spreadsheet;
+MimeType=application/vnd.ms-excel;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel.sheet.macroEnabled.12;text/csv;
+EOF
+
+    create_launcher "powerpoint365" "POWERPNT.EXE"
+    sudo tee /usr/share/applications/powerpoint365.desktop > /dev/null <<EOF
+[Desktop Entry]
+Name=Microsoft PowerPoint 365
+Comment=Presentaciones de Microsoft Office 365
+Exec=/opt/winecx/launchers/powerpoint365.sh %F
+Type=Application
+StartupNotify=true
+Terminal=false
+Icon=Powerpoint365
+Categories=Office;Presentation;
+MimeType=application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.ms-powerpoint.presentation.macroEnabled.12;
+EOF
+
+    create_launcher "outlook365" "OUTLOOK.EXE"
+    sudo tee /usr/share/applications/outlook365.desktop > /dev/null <<EOF
+[Desktop Entry]
+Name=Microsoft Outlook 365
+Comment=Cliente de correo electrónico de Microsoft Office 365
+Exec=/opt/winecx/launchers/outlook365.sh %F
+Type=Application
+StartupNotify=true
+Terminal=false
+Icon=Outlook365
+Categories=Office;Email;
+MimeType=application/vnd.ms-outlook;application/mbox;message/rfc822;
+EOF
+
+    create_launcher "access365" "MSACCESS.EXE"
+    sudo tee /usr/share/applications/access365.desktop > /dev/null <<EOF
+[Desktop Entry]
+Name=Microsoft Access 365
+Comment=Base de datos de Microsoft Office 365
+Exec=/opt/winecx/launchers/access365.sh %F
+Type=Application
+StartupNotify=true
+Terminal=false
+Icon=Access365
+Categories=Office;Database;
+MimeType=application/vnd.ms-access;application/x-msaccess;
+EOF
+
+    create_launcher "publisher365" "MSPUB.EXE"
+    sudo tee /usr/share/applications/publisher365.desktop > /dev/null <<EOF
+[Desktop Entry]
+Name=Microsoft Publisher 365
+Comment=Editor de publicaciones de Microsoft Office 365
+Exec=/opt/winecx/launchers/publisher365.sh %F
+Type=Application
+StartupNotify=true
+Terminal=false
+Icon=Publisher365
+Categories=Office;Publishing;
+MimeType=application/x-mspublisher;
+EOF
+
+    # Actualizar base de datos de aplicaciones
+    sudo update-desktop-database /usr/share/applications
+
+    # Reconstruir enlaces a unidades/carpetas
+    echo "Reconstruyendo enlaces a unidades..."
+    sudo rm -rf "${TARGET_HOME}/.Microsoft_Office_365/dosdevices"
+    sudo -u "$target_user" mkdir -p "${TARGET_HOME}/.Microsoft_Office_365/dosdevices"
+    sudo -u "$target_user" ln -s ../drive_c "${TARGET_HOME}/.Microsoft_Office_365/dosdevices/c:"
+    sudo -u "$target_user" ln -s / "${TARGET_HOME}/.Microsoft_Office_365/dosdevices/z:"
+    sudo -u "$target_user" ln -s /dev/null "${TARGET_HOME}/.Microsoft_Office_365/dosdevices/c::"
+    sudo -u "$target_user" ln -s /dev/null "${TARGET_HOME}/.Microsoft_Office_365/dosdevices/z::"
+    sudo -u "$target_user" ln -s /media "${TARGET_HOME}/.Microsoft_Office_365/dosdevices/d:"
+    sudo -u "$target_user" ln -s "${TARGET_HOME}" "${TARGET_HOME}/.Microsoft_Office_365/dosdevices/e:"
+
+    # Reconstruir carpetas de usuario
+    sudo -u "$target_user" mkdir -p "${TARGET_HOME}/.Microsoft_Office_365/drive_c/users/crossover"
+    sudo -u "$target_user" mkdir -p "${TARGET_HOME}/.Microsoft_Office_365/drive_c/users/crossover/AppData/Local"
+    sudo -u "$target_user" mkdir -p "${TARGET_HOME}/.Microsoft_Office_365/drive_c/users/crossover/AppData/Roaming"
+
+    # Actualizar prefijo
+    echo "Inicializando prefijo (wineboot)..."
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" /opt/winecx/bin/wine wineboot -u
+
+    # Instalar fuentes via winetricks
+    echo "Instalando fuentes básicas de Wine..."
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" winetricks -q corefonts
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" winetricks -q fontsmooth=rgb
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" winetricks -q fontsmooth-gray
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" winetricks -q tahoma
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" winetricks -q fakejapanese
+
+    # Reiniciar prefijo para aplicar cambios
+    echo "Reiniciando prefijo de Wine..."
+    pkill -9 -u "$target_user" -f wineserver || true
+    pkill -9 -u "$target_user" -f wine || true
+    pkill -9 -u "$target_user" -f EXCEL.EXE || true
+    pkill -9 -u "$target_user" -f WINWORD.EXE || true
+    pkill -9 -u "$target_user" -f POWERPNT.EXE || true
+    pkill -9 -u "$target_user" -f OUTLOOK.EXE || true
+    pkill -9 -u "$target_user" -f MSACCESS.EXE || true
+    pkill -9 -u "$target_user" -f MSPUB.EXE || true
+    pkill -9 -u "$target_user" -f OFFICEC2RCLIENT.EXE || true
+    pkill -9 -u "$target_user" -f OfficeClickToRun.exe || true
+
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" /opt/winecx/bin/wineserver -k
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" /opt/winecx/bin/wineserver -w
+
+    # Copiar fuentes de Office 365
+    echo "Copiando fuentes adicionales de Office 365..."
+    sudo -u "$target_user" mkdir -p "${TARGET_HOME}/.Microsoft_Office_365/drive_c/windows/Fonts"
+    sudo cp "$WORK_DIR/MSO365/Fuentes Office365/"*.ttf "$WORK_DIR/MSO365/Fuentes Office365/"*.TTF "$WORK_DIR/MSO365/Fuentes Office365/"*.ttc "${TARGET_HOME}/.Microsoft_Office_365/drive_c/windows/Fonts/" 2>/dev/null || true
+    sudo chown -R "$target_user:$target_user" "${TARGET_HOME}/.Microsoft_Office_365/drive_c/windows/Fonts"
+
+    # Registrar las fuentes
+    echo "Registrando fuentes..."
+    sudo -u "$target_user" env WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365" bash -c '
+    FONTDIR="$WINEPREFIX/drive_c/windows/Fonts"
+    REGFILE="$WINEPREFIX/allfonts.reg"
+
+    echo "REGEDIT4" > "$REGFILE"
+    echo "" >> "$REGFILE"
+    echo "[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]" >> "$REGFILE"
+
+    for f in "$FONTDIR"/*.ttf "$FONTDIR"/*.TTF "$FONTDIR"/*.otf "$FONTDIR"/*.OTF; do
+        [ -e "$f" ] || continue
+        base=$(basename "$f")
+        name="${base%.*}"
+
+        label=$(echo "$name" | sed "s/_/ /g" | sed "s/Regular//g" )
+
+        echo "\"$label (TrueType)\"=\"${base}\"" >> "$REGFILE"
+    done
+
+    /opt/winecx/bin/wine regedit "$REGFILE"
+    '
+
+    # Limpiar directorio temporal MSO365 extraído (dejamos los .zip y .deb como cache)
+    echo "Limpiando directorio temporal de extracción..."
+    sudo rm -rf "$WORK_DIR/MSO365"
+
+    echo "--- ¡Listo! Microsoft Office 365 se ha instalado correctamente para el usuario $target_user ---"
+    read -p "Presione [Enter] para continuar..."
+}
+
+# Función para desinstalar Microsoft Office 365
+uninstall_office() {
+    echo "--- Iniciando desinstalación de Microsoft Office 365 ---"
+
+    read -p "Ingrese el nombre del usuario de Linux al que desea desinstalar Office: " target_user
+    if [ -z "$target_user" ]; then
+        echo "Error: El nombre de usuario no puede estar vacío."
+        return 1
+    fi
+
+    if [ "$target_user" = "root" ]; then
+        TARGET_HOME="/root"
+    else
+        TARGET_HOME="/home/$target_user"
+    fi
+
+    # Cerrar todos los procesos activos de Wine o Office para el usuario
+    echo "Cerrando procesos de Office y Wine para el usuario $target_user..."
+    pkill -9 -u "$target_user" -f wineserver || true
+    pkill -9 -u "$target_user" -f wine || true
+    pkill -9 -u "$target_user" -f EXCEL.EXE || true
+    pkill -9 -u "$target_user" -f WINWORD.EXE || true
+    pkill -9 -u "$target_user" -f POWERPNT.EXE || true
+    pkill -9 -u "$target_user" -f OUTLOOK.EXE || true
+    pkill -9 -u "$target_user" -f MSACCESS.EXE || true
+    pkill -9 -u "$target_user" -f MSPUB.EXE || true
+    pkill -9 -u "$target_user" -f OFFICEC2RCLIENT.EXE || true
+    pkill -9 -u "$target_user" -f OfficeClickToRun.exe || true
+
+    # Eliminar el prefijo
+    if [ -d "${TARGET_HOME}/.Microsoft_Office_365" ]; then
+        echo "Eliminando prefijo de Office 365..."
+        sudo rm -rf "${TARGET_HOME}/.Microsoft_Office_365"
+    fi
+
+    # Preguntar si eliminar el motor winecx
+    read -p "¿Desea eliminar el motor Winecx del sistema? (Esto afectará a todos los usuarios) (s/N): " remove_engine
+    if [[ "$remove_engine" =~ ^[sS]$ ]]; then
+        if [ -d "/opt/winecx" ]; then
+            echo "Eliminando motor winecx..."
+            sudo rm -rf /opt/winecx
+        fi
+    fi
+
+    # Eliminar lanzadores
+    echo "Eliminando accesos directos..."
+    sudo rm -f /usr/share/applications/word365.desktop
+    sudo rm -f /usr/share/applications/excel365.desktop
+    sudo rm -f /usr/share/applications/powerpoint365.desktop
+    sudo rm -f /usr/share/applications/outlook365.desktop
+    sudo rm -f /usr/share/applications/access365.desktop
+    sudo rm -f /usr/share/applications/publisher365.desktop
+    sudo update-desktop-database /usr/share/applications
+
+    # Eliminar iconos svg
+    echo "Eliminando iconos de Office..."
+    sudo rm -f "/usr/share/icons/hicolor/256x256/apps/"*365.svg
+    sudo gtk-update-icon-cache /usr/share/icons/hicolor/
+
+    echo "--- ¡Listo! Microsoft Office 365 ha sido desinstalado para el usuario $target_user ---"
+    read -p "Presione [Enter] para continuar..."
+}
+
 # Menú de selección de opciones
-cmd=(dialog --separate-output --checklist "Elige un opcion:" 22 76 16)
+cmd=(dialog --separate-output --checklist "Elige un opcion:" 22 76 18)
 options=(0 "Actualizar Script" off
          1 "Update y upgrade de linux" off
          2 "Script para mantener activa una impresora" off
@@ -299,6 +738,8 @@ options=(0 "Actualizar Script" off
          14 "montar unidad despues de la red" off
          15 "Instalar WDSERVICE" off
          16 "Configurar actualizaciones automáticas" off
+         17 "Instalar Microsoft Office 365" off
+         18 "Desinstalar Microsoft Office 365" off
          )
 
 choices=$("${cmd[@]}" "${options[@]}" 2>&1 >/dev/tty)
@@ -324,5 +765,7 @@ do
         14) mount_after_network ;;
         15) install_wdservice ;;
         16) configure_auto_updates ;;
+        17) install_office ;;
+        18) uninstall_office ;;
     esac
 done
