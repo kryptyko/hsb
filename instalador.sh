@@ -468,7 +468,7 @@ install_office() {
 set -e
 export PATH="/opt/winecx/bin:\$PATH"
 export WINEPREFIX="${TARGET_HOME}/.Microsoft_Office_365"
-export LANG=C.UTF-8
+export LANG=es_AR.UTF-8
 export WINEDEBUG=-all
 
 app="C:\\\\Program Files\\\\Microsoft Office\\\\root\\\\Office16\\\\${exe}"
