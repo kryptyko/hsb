@@ -719,6 +719,59 @@ uninstall_office() {
     read -p "Presione [Enter] para continuar..."
 }
 
+# Función para cambiar hostname, regenerar machine-id y desactivar IPv6
+configure_host_identity() {
+    echo "--- Configuración de identidad del equipo y red (IPv6) ---"
+
+    read -rp "Nuevo hostname (ej. TE0184): " NEW_HOST
+    if [[ ! "$NEW_HOST" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$ ]]; then
+        echo "Error: Hostname inválido: '$NEW_HOST'"
+        read -p "Presione [Enter] para continuar..."
+        return 1
+    fi
+
+    OLD_HOST="$(hostname)"
+
+    echo "[1/5] Regenerando /etc/machine-id..."
+    sudo rm -f /etc/machine-id /var/lib/dbus/machine-id
+    sudo systemd-machine-id-setup
+    sudo mkdir -p /var/lib/dbus
+    sudo ln -sf /etc/machine-id /var/lib/dbus/machine-id
+
+    echo "[2/5] Cambiando hostname ($OLD_HOST -> $NEW_HOST)..."
+    sudo hostnamectl set-hostname "$NEW_HOST"
+
+    echo "[3/5] Actualizando /etc/hosts..."
+    if sudo grep -qE '^127\.0\.1\.1\s' /etc/hosts; then
+        sudo sed -i "s/^127\.0\.1\.1.*/127.0.1.1\t$NEW_HOST/" /etc/hosts
+    else
+        echo -e "127.0.1.1\t$NEW_HOST" | sudo tee -a /etc/hosts >/dev/null
+    fi
+
+    echo "[4/5] Desactivando avahi-daemon..."
+    sudo systemctl disable --now avahi-daemon.socket avahi-daemon.service 2>/dev/null || true
+
+    echo "[5/5] Desactivando IPv6 (sysctl + NetworkManager)..."
+    sudo tee /etc/sysctl.d/99-disable-ipv6.conf >/dev/null <<'EOF'
+net.ipv6.conf.all.disable_ipv6 = 1
+net.ipv6.conf.default.disable_ipv6 = 1
+net.ipv6.conf.lo.disable_ipv6 = 1
+EOF
+    sudo sysctl --system >/dev/null
+
+    if command -v nmcli >/dev/null 2>&1; then
+        while IFS=: read -r uuid type; do
+            [[ -z "$uuid" || "$type" == "loopback" ]] && continue
+            sudo nmcli connection modify "$uuid" ipv6.method disabled || true
+        done < <(nmcli -t -f UUID,TYPE connection show)
+    fi
+
+    echo "Listo. machine-id: $(cat /etc/machine-id) | hostname: $(hostname)"
+    echo "IPv6 desactivado: $(sysctl -n net.ipv6.conf.all.disable_ipv6)"
+    echo "Recomendación: reinicia la PC para que todos los servicios tomen el nuevo hostname y machine-id."
+    read -p "Presione [Enter] para continuar..."
+}
+
 # Menú de selección de opciones
 cmd=(dialog --separate-output --checklist "Elige un opcion:" 22 76 18)
 options=(0 "Actualizar Script" off
@@ -740,6 +793,7 @@ options=(0 "Actualizar Script" off
          16 "Configurar actualizaciones automáticas" off
          17 "Instalar Microsoft Office 365" off
          18 "Desinstalar Microsoft Office 365" off
+         19 "Cambiar Hostname, regenerar Machine-ID y desactivar IPv6" off
          )
 
 choices=$("${cmd[@]}" "${options[@]}" 2>&1 >/dev/tty)
@@ -767,5 +821,6 @@ do
         16) configure_auto_updates ;;
         17) install_office ;;
         18) uninstall_office ;;
+        19) configure_host_identity ;;
     esac
 done
