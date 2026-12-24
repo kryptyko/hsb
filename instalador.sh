@@ -772,8 +772,313 @@ EOF
     read -p "Presione [Enter] para continuar..."
 }
 
+# Función para instalar wallpaper con datos del equipo (BGInfo HSB)
+install_bginfo() {
+    echo "--- Instalando Wallpaper con datos del equipo (HSB BGInfo) ---"
+
+    local default_user="${SUDO_USER:-$USER}"
+    read -rp "Usuario de Linux donde se aplicará el fondo [$default_user]: " target_user
+    target_user="${target_user:-$default_user}"
+
+    if ! id "$target_user" &>/dev/null; then
+        echo "Error: El usuario '$target_user' no existe en este sistema."
+        read -p "Presione [Enter] para continuar..."
+        return 1
+    fi
+
+    local target_home target_group target_uid
+    target_home="$(getent passwd "$target_user" | cut -d: -f6)"
+    target_group="$(id -gn "$target_user")"
+    target_uid="$(id -u "$target_user")"
+
+    echo "[1/4] Instalando dependencias (python3-pil, fonts-dejavu-core, x11-xserver-utils)..."
+    sudo apt-get update -y
+    sudo apt-get install -y python3 python3-pil fonts-dejavu-core x11-xserver-utils iproute2
+
+    echo "[2/4] Creando script ${target_home}/.local/bin/hsb-bginfo.py..."
+    sudo -u "$target_user" mkdir -p "${target_home}/.local/bin" "${target_home}/.config/systemd/user"
+
+    cat <<'EOF' | sudo tee "${target_home}/.local/bin/hsb-bginfo.py" >/dev/null
+#!/usr/bin/env python3
+"""Genera un wallpaper con datos de asistencia remota (hostname, usuario, IPs)
+sin sobrescribir el fondo original del usuario."""
+
+import datetime
+import getpass
+import os
+import re
+import socket
+import subprocess
+import urllib.parse
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+
+CACHE_DIR = Path.home() / ".cache" / "hsb-bginfo"
+ORIG_FILE = CACHE_DIR / "original_uri"
+OUT_FILE = CACHE_DIR / "wallpaper_actual.png"
+
+
+def get_desktop() -> str:
+    desk = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+    if desk:
+        return desk
+    if subprocess.run(["pgrep", "-u", getpass.getuser(), "-x", "xfce4-session"], capture_output=True).returncode == 0:
+        return "xfce"
+    if subprocess.run(["pgrep", "-u", getpass.getuser(), "-x", "cinnamon"], capture_output=True).returncode == 0:
+        return "cinnamon"
+    if subprocess.run(["pgrep", "-u", getpass.getuser(), "-x", "mate-session"], capture_output=True).returncode == 0:
+        return "mate"
+    return ""
+
+
+def get_current_wallpaper() -> str:
+    desk = get_desktop()
+    if "cinnamon" in desk:
+        res = subprocess.run(
+            ["gsettings", "get", "org.cinnamon.desktop.background", "picture-uri"],
+            capture_output=True, text=True, check=False
+        )
+        return res.stdout.strip().strip("'")
+    if "mate" in desk:
+        res = subprocess.run(
+            ["gsettings", "get", "org.mate.background", "picture-filename"],
+            capture_output=True, text=True, check=False
+        )
+        val = res.stdout.strip().strip("'")
+        return f"file://{val}" if val and not val.startswith("file://") else val
+    if "xfce" in desk:
+        res = subprocess.run(
+            ["xfconf-query", "-c", "xfce4-desktop", "-l"],
+            capture_output=True, text=True, check=False
+        )
+        for line in res.stdout.splitlines():
+            if line.endswith("/last-image"):
+                val = subprocess.run(
+                    ["xfconf-query", "-c", "xfce4-desktop", "-p", line],
+                    capture_output=True, text=True, check=False
+                ).stdout.strip()
+                if val:
+                    return f"file://{val}" if not val.startswith("file://") else val
+    return ""
+
+
+def set_wallpaper(path: Path) -> None:
+    desk = get_desktop()
+    uri = f"file://{path}"
+    if "cinnamon" in desk:
+        subprocess.run(
+            ["gsettings", "set", "org.cinnamon.desktop.background", "picture-uri", uri],
+            check=False
+        )
+    elif "mate" in desk:
+        subprocess.run(
+            ["gsettings", "set", "org.mate.background", "picture-filename", str(path)],
+            check=False
+        )
+    elif "xfce" in desk:
+        res = subprocess.run(
+            ["xfconf-query", "-c", "xfce4-desktop", "-l"],
+            capture_output=True, text=True, check=False
+        )
+        for line in res.stdout.splitlines():
+            if line.endswith("/last-image"):
+                subprocess.run(
+                    ["xfconf-query", "-c", "xfce4-desktop", "-p", line, "-s", str(path)],
+                    check=False
+                )
+
+
+def uri_to_path(uri: str) -> Path:
+    if uri.startswith("file://"):
+        return Path(urllib.parse.unquote(uri[7:]))
+    return Path(uri)
+
+
+def get_active_ips() -> list[tuple[str, str]]:
+    res = subprocess.run(
+        ["ip", "-4", "-br", "addr", "show", "scope", "global"],
+        capture_output=True, text=True, check=False
+    )
+    ips: list[tuple[str, str]] = []
+    for line in res.stdout.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        iface = parts[0].split("@")[0]
+        state = parts[1]
+        if state == "DOWN":
+            continue
+        if not re.match(r"^(en|eth|wl|tailscale|wg|tun|wt)", iface):
+            continue
+        addr_list = [a.split("/")[0] for a in parts[2:]]
+        ips.append((iface, ", ".join(addr_list)))
+    return ips
+
+
+def get_screen_size() -> tuple[int, int]:
+    res = subprocess.run(["xrandr", "--current"], capture_output=True, text=True, check=False)
+    for line in res.stdout.splitlines():
+        if "*" in line:
+            m = re.search(r"(\d+)x(\d+)", line)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return 1920, 1080
+
+
+def load_font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    candidates = (
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
+        if bold else
+        ["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"]
+    )
+    for p in candidates:
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size)
+    return ImageFont.load_default()
+
+
+def main() -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+    current_uri = get_current_wallpaper()
+    out_uri = f"file://{OUT_FILE}"
+
+    if current_uri and current_uri != out_uri:
+        ORIG_FILE.write_text(current_uri, encoding="utf-8")
+
+    orig_uri = ORIG_FILE.read_text(encoding="utf-8").strip() if ORIG_FILE.exists() else current_uri
+    orig_path = uri_to_path(orig_uri) if orig_uri else None
+
+    screen_w, screen_h = get_screen_size()
+    if not orig_path or not orig_path.exists():
+        img = Image.new("RGBA", (screen_w, screen_h), (24, 30, 38, 255))
+    else:
+        img = Image.open(orig_path).convert("RGBA")
+        img = ImageOps.fit(img, (screen_w, screen_h), method=Image.Resampling.LANCZOS)
+
+    w, h = img.size
+    scale = max(1.0, min(w / 1920.0, h / 1080.0))
+    font_title = load_font(int(20 * scale), bold=True)
+    font_body = load_font(int(17 * scale), bold=False)
+
+    hostname = socket.gethostname()
+    user = getpass.getuser()
+    ips = get_active_ips()
+    now = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
+
+    lines = [
+        ("Asistencia Remota HSB", True),
+        (f"Equipo: {hostname}", False),
+        (f"Usuario: {user}", False),
+    ]
+    if ips:
+        for iface, ip_str in ips:
+            lines.append((f"IP ({iface}): {ip_str}", False))
+    else:
+        lines.append(("IP: Sin conexión", False))
+    lines.append((f"Actualizado: {now}", False))
+
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+
+    pad_x = int(18 * scale)
+    pad_y = int(14 * scale)
+    line_gap = int(6 * scale)
+    margin = int(28 * scale)
+
+    max_w = 0
+    total_h = 0
+    heights = []
+    for text, is_title in lines:
+        f = font_title if is_title else font_body
+        bbox = draw.textbbox((0, 0), text, font=f)
+        tw = bbox[2] - bbox[0]
+        th = bbox[3] - bbox[1]
+        max_w = max(max_w, tw)
+        heights.append(th)
+        total_h += th + line_gap
+    total_h -= line_gap
+
+    box_w = max_w + pad_x * 2
+    box_h = total_h + pad_y * 2
+    x0 = w - box_w - margin
+    y0 = margin
+    x1 = w - margin
+    y1 = y0 + box_h
+
+    draw.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=int(12 * scale),
+        fill=(15, 20, 28, 175),
+        outline=(110, 170, 255, 160),
+        width=max(1, int(1.5 * scale)),
+    )
+
+    cy = y0 + pad_y
+    for (text, is_title), th in zip(lines, heights):
+        f = font_title if is_title else font_body
+        color = (140, 200, 255, 255) if is_title else (240, 244, 248, 255)
+        draw.text((x0 + pad_x, cy), text, font=f, fill=color)
+        cy += th + line_gap
+
+    combined = Image.alpha_composite(img, overlay).convert("RGB")
+    combined.save(OUT_FILE, "PNG")
+    set_wallpaper(OUT_FILE)
+
+
+if __name__ == "__main__":
+    main()
+EOF
+    sudo chmod 755 "${target_home}/.local/bin/hsb-bginfo.py"
+    sudo chown "${target_user}:${target_group}" "${target_home}/.local/bin/hsb-bginfo.py"
+
+    echo "[3/4] Creando servicio y timer systemd de usuario..."
+    cat <<'EOF' | sudo tee "${target_home}/.config/systemd/user/hsb-bginfo.service" >/dev/null
+[Unit]
+Description=Actualiza el wallpaper con informacion de asistencia remota HSB
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/hsb-bginfo.py
+EOF
+
+    cat <<'EOF' | sudo tee "${target_home}/.config/systemd/user/hsb-bginfo.timer" >/dev/null
+[Unit]
+Description=Timer cada 5 minutos para HSB BGInfo Wallpaper
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+    sudo chown -R "${target_user}:${target_group}" "${target_home}/.config/systemd/user"
+
+    echo "[4/4] Habilitando y ejecutando hsb-bginfo..."
+    if [ -S "/run/user/${target_uid}/bus" ]; then
+        sudo -u "$target_user" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
+            systemctl --user daemon-reload
+        sudo -u "$target_user" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
+            systemctl --user enable --now hsb-bginfo.timer
+        sudo -u "$target_user" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/${target_uid}/bus" \
+            systemctl --user start hsb-bginfo.service || true
+    else
+        sudo -u "$target_user" mkdir -p "${target_home}/.config/systemd/user/timers.target.wants"
+        sudo -u "$target_user" ln -sf ../hsb-bginfo.timer "${target_home}/.config/systemd/user/timers.target.wants/hsb-bginfo.timer"
+        echo "Nota: No hay sesión gráfica/DBus activa para '${target_user}'. El timer quedó habilitado para el próximo inicio de sesión."
+    fi
+
+    echo "¡Listo! HSB BGInfo instalado (actualización automática cada 5 minutos)."
+    read -p "Presione [Enter] para continuar..."
+}
+
 # Menú de selección de opciones
-cmd=(dialog --separate-output --checklist "Elige un opcion:" 22 76 18)
+cmd=(dialog --separate-output --checklist "Elige un opcion:" 24 78 20)
 options=(0 "Actualizar Script" off
          1 "Update y upgrade de linux" off
          2 "Script para mantener activa una impresora" off
@@ -794,6 +1099,7 @@ options=(0 "Actualizar Script" off
          17 "Instalar Microsoft Office 365" off
          18 "Desinstalar Microsoft Office 365" off
          19 "Cambiar Hostname, regenerar Machine-ID y desactivar IPv6" off
+         20 "Instalar Wallpaper con datos del equipo (BGInfo HSB)" off
          )
 
 choices=$("${cmd[@]}" "${options[@]}" 2>&1 >/dev/tty)
@@ -822,5 +1128,6 @@ do
         17) install_office ;;
         18) uninstall_office ;;
         19) configure_host_identity ;;
+        20) install_bginfo ;;
     esac
 done
