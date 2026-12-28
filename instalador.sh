@@ -1077,6 +1077,33 @@ EOF
     read -p "Presione [Enter] para continuar..."
 }
 
+
+install_sicdoc() {
+    echo "Instalando SIC DOC (Wine 32-bit + FreeTDS ODBC)..."
+    local tmp_sc="/tmp/instalar_sicdoc_linux.sh"
+    if curl -fsSL "https://raw.githubusercontent.com/kryptyko/hsb/main/instalar_sicdoc_linux.sh" -o "$tmp_sc"; then
+        sudo bash "$tmp_sc"
+        rm -f "$tmp_sc"
+    elif [ -f "/mnt/bernardo1/SISTEMAS/New_SiCDoc/instalar_sicdoc_linux.sh" ]; then
+        sudo bash "/mnt/bernardo1/SISTEMAS/New_SiCDoc/instalar_sicdoc_linux.sh"
+    else
+        echo "[ERROR] No se pudo descargar instalar_sicdoc_linux.sh desde GitHub ni desde /mnt/bernardo1."
+    fi
+    read -p "Presione [Enter] para continuar..."
+}
+
+install_compras() {
+    echo "Instalando COMPRAS HSB (FoxPro 2.6 + Fuentes Windows)..."
+    local tmp_sc="/tmp/instalar_compras_linux.sh"
+    if curl -fsSL "https://raw.githubusercontent.com/kryptyko/hsb/main/instalar_compras_linux.sh" -o "$tmp_sc"; then
+        sudo bash "$tmp_sc"
+        rm -f "$tmp_sc"
+    else
+        echo "[ERROR] No se pudo descargar instalar_compras_linux.sh desde GitHub."
+    fi
+    read -p "Presione [Enter] para continuar..."
+}
+
 # Menú de selección de opciones
 cmd=(dialog --separate-output --checklist "Elige un opcion:" 24 78 20)
 options=(0 "Actualizar Script" off
@@ -1100,6 +1127,8 @@ options=(0 "Actualizar Script" off
          18 "Desinstalar Microsoft Office 365" off
          19 "Cambiar Hostname, regenerar Machine-ID y desactivar IPv6" off
          20 "Instalar Wallpaper con datos del equipo (BGInfo HSB)" off
+         21 "Instalar SIC DOC (Wine + ODBC SQL Server)" off
+         22 "Instalar COMPRAS HSB (FoxPro 2.6 + Fuentes)" off
          )
 
 choices=$("${cmd[@]}" "${options[@]}" 2>&1 >/dev/tty)
@@ -1129,5 +1158,7 @@ do
         18) uninstall_office ;;
         19) configure_host_identity ;;
         20) install_bginfo ;;
+        21) install_sicdoc ;;
+        22) install_compras ;;
     esac
 done
