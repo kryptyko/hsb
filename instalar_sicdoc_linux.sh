@@ -464,13 +464,6 @@ ls "${MOUNT_POINT}" >/dev/null 2>&1 || true
 # Auto-aprovisionar si un usuario nuevo inicia sesión por primera vez
 if [ ! -f "\$WINEPREFIX/.sicdoc_provisioned_v1" ]; then
     /usr/local/share/sicdoc-hsb/provision_prefix.sh
-else
-    # Sincronización rápida del EXE si hubo actualización en el servidor
-    if [ -f "${MOUNT_POINT}/SISTEMAS/New_SiCDoc/uSICDOC_NEW_Web.EXE" ] && \\
-       [ "${MOUNT_POINT}/SISTEMAS/New_SiCDoc/uSICDOC_NEW_Web.EXE" -nt "\$WINEPREFIX/drive_c/Program Files/SICDOC/uSICDOC_NEW_Web.EXE" ]; then
-        cp -f "${MOUNT_POINT}/SISTEMAS/New_SiCDoc/uSICDOC_NEW_Web.EXE" "\$WINEPREFIX/drive_c/Program Files/SICDOC/uSICDOC_NEW_Web.EXE"
-        cp -f "${MOUNT_POINT}/SISTEMAS/New_SiCDoc/uSICDOC_NEW_Web.EXE" "\$WINEPREFIX/drive_c/Program Files/SICDOC/USICDOC.EXE"
-    fi
 fi
 
 cd "\$WINEPREFIX/drive_c/Program Files/SICDOC" || exit 1
