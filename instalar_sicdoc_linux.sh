@@ -411,10 +411,10 @@ run_wine_setup wine reg add "HKCU\\\\Software\\\\Wine\\\\DllOverrides" /v "*odbc
 # 4. Instalar MFC40/MSVCRT40 desde caché LAN (~0.1s) o fallback a winetricks
 SYS32="\$WINEPREFIX/drive_c/windows/system32"
 LAN_DEPS="\$MOUNT_POINT/SISTEMAS/New_SiCDoc/linux_deps"
-if [ -f "\$LAN_DEPS/mfc40.dll" ] && [ -f "\$LAN_DEPS/msvcrt40.dll" ]; then
-    cp -f "\$LAN_DEPS/mfc40.dll" "\$SYS32/mfc40.dll"
-    [ -f "\$LAN_DEPS/mfc40u.dll" ] && cp -f "\$LAN_DEPS/mfc40u.dll" "\$SYS32/mfc40u.dll"
-    cp -f "\$LAN_DEPS/msvcrt40.dll" "\$SYS32/msvcrt40.dll"
+if [ -f "\$LAN_DEPS/mfc40.dll" ] && [ -f "\$LAN_DEPS/msvcrt40.dll" ] && \\
+   cp -f "\$LAN_DEPS/mfc40.dll" "\$SYS32/mfc40.dll" 2>/dev/null && \\
+   cp -f "\$LAN_DEPS/msvcrt40.dll" "\$SYS32/msvcrt40.dll" 2>/dev/null; then
+    [ -f "\$LAN_DEPS/mfc40u.dll" ] && cp -f "\$LAN_DEPS/mfc40u.dll" "\$SYS32/mfc40u.dll" 2>/dev/null || true
     run_wine_setup wine reg add "HKCU\\\\Software\\\\Wine\\\\DllOverrides" /v "*msvcrt40" /t REG_SZ /d "native,builtin" /f >/dev/null
 else
     run_wine_setup winetricks -q mfc40
