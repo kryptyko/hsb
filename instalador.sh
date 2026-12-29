@@ -777,15 +777,29 @@ EOF
 
 # Función para instalar wallpaper con datos del equipo (BGInfo HSB)
 install_bginfo() {
+    local auto_mode=0
+    [ "${1:-}" = "--auto" ] && auto_mode=1
+
     echo "--- Instalando Wallpaper con datos del equipo (HSB BGInfo) ---"
 
-    local default_user="${SUDO_USER:-$USER}"
-    read -rp "Usuario de Linux donde se aplicará el fondo [$default_user]: " target_user
-    target_user="${target_user:-$default_user}"
+    local default_user="${SUDO_USER:-$(logname 2>/dev/null || echo "$USER")}"
+    if [ "$default_user" = "root" ]; then
+        local first_user
+        first_user="$(awk -F: '$3>=1000 && $3<65534 {print $1; exit}' /etc/passwd)"
+        [ -n "$first_user" ] && default_user="$first_user"
+    fi
+
+    local target_user
+    if [ "$auto_mode" -eq 1 ]; then
+        target_user="$default_user"
+    else
+        read -rp "Usuario de Linux donde se aplicará el fondo [$default_user]: " target_user
+        target_user="${target_user:-$default_user}"
+    fi
 
     if ! id "$target_user" &>/dev/null; then
         echo "Error: El usuario '$target_user' no existe en este sistema."
-        read -p "Presione [Enter] para continuar..."
+        [ "$auto_mode" -eq 0 ] && read -p "Presione [Enter] para continuar..."
         return 1
     fi
 
@@ -793,6 +807,12 @@ install_bginfo() {
     target_home="$(getent passwd "$target_user" | cut -d: -f6)"
     target_group="$(id -gn "$target_user")"
     target_uid="$(id -u "$target_user")"
+
+    if [ -f "${target_home}/.local/bin/hsb-bginfo.py" ] && [ -f "${target_home}/.config/systemd/user/hsb-bginfo.timer" ]; then
+        echo "[OK] HSB BGInfo ya está instalado para '${target_user}'. Omitiendo instalación."
+        [ "$auto_mode" -eq 0 ] && read -p "Presione [Enter] para continuar..."
+        return 0
+    fi
 
     echo "[1/4] Instalando dependencias (python3-pil, fonts-dejavu-core, x11-xserver-utils)..."
     sudo apt-get update -y
@@ -1077,7 +1097,8 @@ EOF
     fi
 
     echo "¡Listo! HSB BGInfo instalado (actualización automática cada 5 minutos)."
-    read -p "Presione [Enter] para continuar..."
+    [ "$auto_mode" -eq 0 ] && read -p "Presione [Enter] para continuar..."
+    return 0
 }
 
 
@@ -1500,13 +1521,16 @@ relevamiento_enfermeria() {
                             [[ "$r1" =~ ^[sS]$ ]] && _rel_cambiar_hostname
                             echo ""
                             if [ "$(_rel_obtener_ipv6)" != "DESACTIVADO" ]; then
-                                read -r -p "2) IPv6 está ACTIVADO. ¿Desactivarlo ahora? [S/n]: " r2
-                                [[ ! "$r2" =~ ^[nN]$ ]] && _rel_desactivar_ipv6
+                                echo "2) Desactivando IPv6 automáticamente..."
+                                _rel_desactivar_ipv6
                             else
                                 echo "2) IPv6 ya está DESACTIVADO."
                             fi
                             echo ""
-                            read -r -p "3) ¿Esta PC fue CLONADA? (cambiar Machine-ID) [s/N]: " r3
+                            echo "3) Verificando/instalando Wallpaper con datos del equipo (HSB BGInfo)..."
+                            install_bginfo --auto
+                            echo ""
+                            read -r -p "4) ¿Esta PC fue CLONADA? (cambiar Machine-ID) [s/N]: " r3
                             [[ "$r3" =~ ^[sS]$ ]] && _rel_regenerar_machine_id
                             _rel_cargar_notas
                             _rel_guardar_reporte
