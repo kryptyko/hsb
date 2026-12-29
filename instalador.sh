@@ -1429,12 +1429,23 @@ _rel_guardar_reporte() {
     # 2. Enviar en línea a Google Sheets (Apps Script Webhook)
     local webhook_url="https://script.google.com/macros/s/AKfycbyx22_EIJEB8_RCK8H7q6xntsChyN56MdUrUJQFvES_RHIKDreH6YaFCUhgxptA4x-HoQ/exec"
     local tecnico_user="${SUDO_USER:-${USER:-root}}"
+    local redes_fmt
+    redes_fmt=$(_rel_obtener_interfaces | awk -F'|' '
+        {
+            iface=$1; state=$2; mac=$3; ip4=$4
+            line = iface " (" state "): " ip4
+            if (mac != "" && mac != "N/A") line = line " | MAC: " mac
+            print line
+        }')
+    [ -z "$redes_fmt" ] && redes_fmt="Sin interfaces"
+    redes_fmt="${redes_fmt}"$'\n'"GW: ${gw} | IPv6: ${ipv6_est}"
+
     if command -v curl &>/dev/null; then
         local resp_gs
         resp_gs=$(curl -fsSL --max-time 10 \
             --data-urlencode "hostname=$host" \
             --data-urlencode "usuario=$tecnico_user" \
-            --data-urlencode "ip=$ips | MAC: $macs | GW: $gw | IPv6: $ipv6_est" \
+            --data-urlencode "ip=$redes_fmt" \
             --data-urlencode "so=$os (MID: $mid)" \
             --data-urlencode "sector=$ofi (Switch: $sw)" \
             --data-urlencode "tecnico=$tecnico_user" \
@@ -1446,11 +1457,13 @@ _rel_guardar_reporte() {
             echo -e "\033[1;33m[AVISO] No se pudo enviar a Google Sheets (sin internet o error de red). El respaldo local se guardó.\033[0m"
         fi
     fi
+    REL_GUARDADO=1
 }
 
 relevamiento_enfermeria() {
     REL_ACCIONES=()
     REL_REINICIO=0
+    REL_GUARDADO=0
     REL_OFICINA=""
     REL_SWITCH=""
     REL_OBS=""
@@ -1498,15 +1511,16 @@ relevamiento_enfermeria() {
                             _rel_cargar_notas
                             _rel_guardar_reporte
                             ;;
-                        2) _rel_cambiar_hostname ;;
-                        3) _rel_desactivar_ipv6 ;;
-                        4) _rel_regenerar_machine_id ;;
+                        2) _rel_cambiar_hostname; REL_GUARDADO=0 ;;
+                        3) _rel_desactivar_ipv6; REL_GUARDADO=0 ;;
+                        4) _rel_regenerar_machine_id; REL_GUARDADO=0 ;;
                     esac
                 fi
                 read -r -p "Presioná ENTER para continuar..." _
                 ;;
             5)
                 _rel_cargar_notas
+                REL_GUARDADO=0
                 read -r -p "Presioná ENTER para continuar..." _
                 ;;
             6)
@@ -1514,7 +1528,11 @@ relevamiento_enfermeria() {
                 read -r -p "Presioná ENTER para continuar..." _
                 ;;
             0)
-                _rel_guardar_reporte
+                if [ "$REL_GUARDADO" -eq 0 ]; then
+                    _rel_guardar_reporte
+                else
+                    echo "Reporte ya guardado y enviado (sin cambios nuevos)."
+                fi
                 if [ "$REL_REINICIO" -eq 1 ]; then
                     read -r -p "¿Querés reiniciar la PC ahora para aplicar los cambios? [s/N]: " rein
                     [[ "$rein" =~ ^[sS]$ ]] && reboot
