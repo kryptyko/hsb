@@ -1434,6 +1434,27 @@ _rel_guardar_reporte() {
         cp "$txt_local" "$nas_dir/" 2>/dev/null || true
         echo -e "\033[0;32m[OK] También guardado en red (HSBNAS):\033[0m $csv_nas"
     fi
+
+    # 3. Enviar en línea a Google Sheets (Apps Script Webhook)
+    local webhook_url="https://script.google.com/macros/s/AKfycbyx22_EIJEB8_RCK8H7q6xntsChyN56MdUrUJQFvES_RHIKDreH6YaFCUhgxptA4x-HoQ/exec"
+    local tecnico_user="${SUDO_USER:-${USER:-root}}"
+    if command -v curl &>/dev/null; then
+        local resp_gs
+        resp_gs=$(curl -fsSL --max-time 10 \
+            --data-urlencode "hostname=$host" \
+            --data-urlencode "usuario=$tecnico_user" \
+            --data-urlencode "ip=$ips | MAC: $macs | GW: $gw | IPv6: $ipv6_est" \
+            --data-urlencode "so=$os (MID: $mid)" \
+            --data-urlencode "sector=$ofi (Switch: $sw)" \
+            --data-urlencode "tecnico=$tecnico_user" \
+            --data-urlencode "observaciones=$obs | Acciones: $acciones_str" \
+            "$webhook_url" 2>/dev/null)
+        if echo "$resp_gs" | grep -q '"ok":true'; then
+            echo -e "\033[0;32m[OK] Relevamiento enviado en línea a Google Sheets.\033[0m"
+        else
+            echo -e "\033[1;33m[AVISO] No se pudo enviar a Google Sheets (sin internet o error de red). El respaldo local se guardó.\033[0m"
+        fi
+    fi
 }
 
 relevamiento_enfermeria() {
