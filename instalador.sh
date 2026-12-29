@@ -1337,9 +1337,32 @@ _rel_regenerar_machine_id() {
     REL_REINICIO=1
 }
 
+_rel_cargar_notas() {
+    echo ""
+    echo "--- DATOS DEL LUGAR Y OBSERVACIONES ---"
+    echo "(Dejá vacío o presioná ENTER si no aplica o querés mantener el actual)"
+    local inp
+    read -r -p "Oficina / Sector [${REL_OFICINA:-ej. Enfermería Guardia}]: " inp
+    [ -n "$inp" ] && REL_OFICINA="$inp"
+
+    read -r -p "Switch / Boca de red [${REL_SWITCH:-ej. SW-Guardia pto 12}]: " inp
+    [ -n "$inp" ] && REL_SWITCH="$inp"
+
+    read -r -p "Observaciones [${REL_OBS:-ninguna}]: " inp
+    [ -n "$inp" ] && REL_OBS="$inp"
+}
+
 _rel_guardar_reporte() {
     local fecha host os mid ipv6_est gw macs ips acciones_str
+    local ofi sw obs ofi_csv sw_csv obs_csv
     local local_dir csv_local txt_local nas_dir="/mnt/hsbnas"
+
+    if [ -z "$REL_OFICINA" ] && [ -z "$REL_SWITCH" ] && [ -z "$REL_OBS" ]; then
+        local resp_notas
+        read -r -p "¿Querés agregar Oficina, Switch u Observaciones antes de guardar? [S/n]: " resp_notas
+        [[ ! "$resp_notas" =~ ^[nN]$ ]] && _rel_cargar_notas
+    fi
+
     fecha=$(date '+%Y-%m-%d %H:%M:%S')
     host=$(_rel_obtener_hostname)
     os=$(_rel_obtener_os)
@@ -1357,26 +1380,40 @@ _rel_guardar_reporte() {
         acciones_str=$(IFS=';'; echo "${REL_ACCIONES[*]}")
     fi
 
+    ofi="${REL_OFICINA:-Sin especificar}"
+    sw="${REL_SWITCH:-Sin especificar}"
+    obs="${REL_OBS:-Ninguna}"
+    # Escapar comillas dobles para CSV válido
+    ofi_csv="${ofi//\"/\'}"
+    sw_csv="${sw//\"/\'}"
+    obs_csv="${obs//\"/\'}"
+
+    local csv_header="Fecha,Hostname,Oficina,Switch_Puerto,IPs,MACs,IPv6,Gateway,MachineID,SO,Acciones,Observaciones"
+    local csv_row="\"$fecha\",\"$host\",\"$ofi_csv\",\"$sw_csv\",\"$ips\",\"$macs\",\"$ipv6_est\",\"$gw\",\"$mid\",\"$os\",\"$acciones_str\",\"$obs_csv\""
+
     # 1. Guardar localmente en $HOME (o /tmp si no tiene escritura)
     local_dir="${HOME:-/tmp}"
     [ ! -w "$local_dir" ] && local_dir="/tmp"
     csv_local="$local_dir/relevamiento_enfermerias.csv"
     txt_local="$local_dir/relevamiento_${host}_$(date +%Y%m%d_%H%M%S).txt"
 
-    [ ! -f "$csv_local" ] && echo "Fecha,Hostname,IPs,MACs,IPv6,Gateway,MachineID,SO,Acciones" > "$csv_local"
-    echo "\"$fecha\",\"$host\",\"$ips\",\"$macs\",\"$ipv6_est\",\"$gw\",\"$mid\",\"$os\",\"$acciones_str\"" >> "$csv_local"
+    [ ! -f "$csv_local" ] && echo "$csv_header" > "$csv_local"
+    echo "$csv_row" >> "$csv_local"
 
     {
         echo "=========================================="
         echo "REPORTE DE PC - ENFERMERIA"
         echo "=========================================="
-        echo "Fecha      : $fecha"
-        echo "Hostname   : $host"
-        echo "Sistema    : $os"
-        echo "Machine-ID : $mid"
-        echo "IPv6       : $ipv6_est"
-        echo "Gateway    : $gw"
-        echo "Acciones   : $acciones_str"
+        echo "Fecha        : $fecha"
+        echo "Hostname     : $host"
+        echo "Oficina      : $ofi"
+        echo "Switch/Boca  : $sw"
+        echo "Sistema      : $os"
+        echo "Machine-ID   : $mid"
+        echo "IPv6         : $ipv6_est"
+        echo "Gateway      : $gw"
+        echo "Acciones     : $acciones_str"
+        echo "Observaciones: $obs"
         echo "------------------------------------------"
         _rel_obtener_interfaces | while IFS='|' read -r iface state mac ipv4 ipv6; do
             echo "  - $iface ($state) | MAC: $mac | IPv4: $ipv4 | IPv6: $ipv6"
@@ -1392,8 +1429,8 @@ _rel_guardar_reporte() {
     # 2. Si HSBNAS (/mnt/hsbnas) está montado y escribible, guardar también ahí centralizado
     if [ -d "$nas_dir" ] && [ -w "$nas_dir" ]; then
         local csv_nas="$nas_dir/relevamiento_enfermerias.csv"
-        [ ! -f "$csv_nas" ] && echo "Fecha,Hostname,IPs,MACs,IPv6,Gateway,MachineID,SO,Acciones" > "$csv_nas"
-        echo "\"$fecha\",\"$host\",\"$ips\",\"$macs\",\"$ipv6_est\",\"$gw\",\"$mid\",\"$os\",\"$acciones_str\"" >> "$csv_nas"
+        [ ! -f "$csv_nas" ] && echo "$csv_header" > "$csv_nas"
+        echo "$csv_row" >> "$csv_nas"
         cp "$txt_local" "$nas_dir/" 2>/dev/null || true
         echo -e "\033[0;32m[OK] También guardado en red (HSBNAS):\033[0m $csv_nas"
     fi
@@ -1402,19 +1439,28 @@ _rel_guardar_reporte() {
 relevamiento_enfermeria() {
     REL_ACCIONES=()
     REL_REINICIO=0
+    REL_OFICINA=""
+    REL_SWITCH=""
+    REL_OBS=""
     local opcion rc
 
     while true; do
         _rel_mostrar_resumen
+        if [ -n "$REL_OFICINA" ] || [ -n "$REL_SWITCH" ] || [ -n "$REL_OBS" ]; then
+            echo -e "\033[1mOficina    :\033[0m ${REL_OFICINA:-Sin especificar} | \033[1mSwitch:\033[0m ${REL_SWITCH:-Sin especificar}"
+            echo -e "\033[1mObservación:\033[0m ${REL_OBS:-Ninguna}"
+            echo -e "\033[0;36m================================================================\033[0m"
+        fi
         echo ""
-        echo "1) Asistente guiado (revisa nombre, IPv6 y PC clonada paso a paso)"
+        echo "1) Asistente guiado (revisa nombre, IPv6, PC clonada y notas)"
         echo "2) Cambiar nombre de la PC (Hostname)"
         echo "3) Desactivar IPv6"
         echo "4) Cambiar Machine-ID (solo si la PC es clonada)"
-        echo "5) Guardar reporte ahora (sin hacer cambios)"
+        echo "5) Cargar Oficina, Switch y Observaciones"
+        echo "6) Guardar reporte ahora"
         echo "0) Guardar reporte y Salir"
         echo ""
-        read -r -p "Elegí una opción [0-5]: " opcion
+        read -r -p "Elegí una opción [0-6]: " opcion
 
         case "$opcion" in
             1|2|3|4)
@@ -1437,6 +1483,7 @@ relevamiento_enfermeria() {
                             echo ""
                             read -r -p "3) ¿Esta PC fue CLONADA? (cambiar Machine-ID) [s/N]: " r3
                             [[ "$r3" =~ ^[sS]$ ]] && _rel_regenerar_machine_id
+                            _rel_cargar_notas
                             _rel_guardar_reporte
                             ;;
                         2) _rel_cambiar_hostname ;;
@@ -1447,6 +1494,10 @@ relevamiento_enfermeria() {
                 read -r -p "Presioná ENTER para continuar..." _
                 ;;
             5)
+                _rel_cargar_notas
+                read -r -p "Presioná ENTER para continuar..." _
+                ;;
+            6)
                 _rel_guardar_reporte
                 read -r -p "Presioná ENTER para continuar..." _
                 ;;
