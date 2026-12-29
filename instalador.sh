@@ -656,6 +656,7 @@ EOF
     read -p "Presione [Enter] para continuar..."
 }
 
+
 # Función para desinstalar Microsoft Office 365
 uninstall_office() {
     echo "--- Iniciando desinstalación de Microsoft Office 365 ---"
@@ -719,6 +720,7 @@ uninstall_office() {
     read -p "Presione [Enter] para continuar..."
 }
 
+
 # Función para cambiar hostname, regenerar machine-id y desactivar IPv6
 configure_host_identity() {
     echo "--- Configuración de identidad del equipo y red (IPv6) ---"
@@ -771,6 +773,7 @@ EOF
     echo "Recomendación: reinicia la PC para que todos los servicios tomen el nuevo hostname y machine-id."
     read -p "Presione [Enter] para continuar..."
 }
+
 
 # Función para instalar wallpaper con datos del equipo (BGInfo HSB)
 install_bginfo() {
@@ -1078,6 +1081,7 @@ EOF
 }
 
 
+
 install_sicdoc() {
     echo "Instalando SIC DOC (Wine 32-bit + FreeTDS ODBC)..."
     local tmp_sc="/tmp/instalar_sicdoc_linux.sh"
@@ -1092,6 +1096,7 @@ install_sicdoc() {
     read -p "Presione [Enter] para continuar..."
 }
 
+
 install_compras() {
     echo "Instalando COMPRAS HSB (FoxPro 2.6 + Fuentes Windows)..."
     local tmp_sc="/tmp/instalar_compras_linux.sh"
@@ -1103,6 +1108,369 @@ install_compras() {
     fi
     read -p "Presione [Enter] para continuar..."
 }
+
+# ==============================================================================
+# Módulo de Relevamiento y Configuración Guiada (sin requerir sudo de entrada)
+# ==============================================================================
+_rel_obtener_hostname() {
+    hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || echo "Desconocido"
+}
+
+_rel_obtener_os() {
+    if [ -f /etc/os-release ]; then
+        grep -E '^PRETTY_NAME=' /etc/os-release | cut -d= -f2- | tr -d '"'
+    else
+        uname -srm
+    fi
+}
+
+_rel_obtener_machine_id() {
+    if [ -s /etc/machine-id ]; then
+        tr -d '[:space:]' < /etc/machine-id
+    else
+        echo "NO_DEFINIDO"
+    fi
+}
+
+_rel_obtener_ipv6() {
+    local val
+    val=$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo "?")
+    if [ "$val" = "1" ]; then
+        echo "DESACTIVADO"
+    elif [ "$val" = "0" ]; then
+        echo "ACTIVADO"
+    else
+        echo "DESCONOCIDO"
+    fi
+}
+
+_rel_obtener_gateway() {
+    ip -4 route show default 2>/dev/null | awk '{print $3; exit}' || echo "Sin gateway"
+}
+
+_rel_obtener_interfaces() {
+    local path iface state mac ipv4 ipv6
+    for path in /sys/class/net/*; do
+        iface=$(basename "$path")
+        case "$iface" in
+            lo|docker*|veth*|br-*|virbr*|tun*|tap*) continue ;;
+        esac
+        state=$(cat "$path/operstate" 2>/dev/null || echo "?")
+        mac=$(cat "$path/address" 2>/dev/null || echo "Sin MAC")
+        ipv4=$(ip -4 -o addr show dev "$iface" 2>/dev/null | awk '{print $4}' | paste -sd "," -)
+        ipv6=$(ip -6 -o addr show dev "$iface" scope global 2>/dev/null | awk '{print $4}' | paste -sd "," -)
+        [ -z "$ipv4" ] && ipv4="Sin IP"
+        [ -z "$ipv6" ] && ipv6="Ninguna"
+        echo "${iface}|${state}|${mac}|${ipv4}|${ipv6}"
+    done
+}
+
+_rel_pedir_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        return 0
+    fi
+    echo ""
+    echo -e "\033[1;33m[!] Esta acción requiere permisos de administrador (root).\033[0m"
+    echo "    (Para solo ver los datos y guardar el reporte no hace falta root)."
+    echo ""
+    local resp script_abs
+    read -r -p "¿Querés ingresar como root ahora para hacer cambios? [s/N]: " resp
+    if [[ "$resp" =~ ^[sS]$ ]]; then
+        script_abs="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+        if groups 2>/dev/null | grep -qwE 'sudo|wheel|admin'; then
+            if sudo bash "$script_abs" --relevamiento; then
+                return 2
+            fi
+        else
+            echo "Ingresá la contraseña de root:"
+            if su -c "bash \"$script_abs\" --relevamiento" root; then
+                return 2
+            fi
+        fi
+        echo -e "\033[0;31m[ERROR] No se pudo obtener permisos de root.\033[0m"
+    fi
+    return 1
+}
+
+_rel_mostrar_resumen() {
+    clear 2>/dev/null || true
+    echo -e "\033[0;36m================================================================\033[0m"
+    echo -e "\033[1m        RELEVAMIENTO Y CONFIGURACIÓN DE PC - ENFERMERÍAS        \033[0m"
+    echo -e "\033[0;36m================================================================\033[0m"
+    if [ "$(id -u)" -eq 0 ]; then
+        echo -e "\033[1mPermisos   :\033[0m \033[0;32mADMINISTRADOR (root) - Puede ver y modificar\033[0m"
+    else
+        echo -e "\033[1mPermisos   :\033[0m \033[1;33mSOLO LECTURA (sin root) - Solo relevamiento\033[0m"
+    fi
+    echo -e "\033[1mFecha/Hora :\033[0m $(date '+%Y-%m-%d %H:%M:%S')"
+    echo -e "\033[1mSistema    :\033[0m $(_rel_obtener_os)"
+    echo -e "\033[1mHostname   :\033[0m \033[0;32m$(_rel_obtener_hostname)\033[0m"
+    echo -e "\033[1mMachine-ID :\033[0m $(_rel_obtener_machine_id)"
+
+    local ipv6_est
+    ipv6_est=$(_rel_obtener_ipv6)
+    if [ "$ipv6_est" = "DESACTIVADO" ]; then
+        echo -e "\033[1mEstado IPv6:\033[0m \033[0;32mDESACTIVADO\033[0m"
+    else
+        echo -e "\033[1mEstado IPv6:\033[0m \033[0;31mACTIVADO (Se recomienda desactivar)\033[0m"
+    fi
+
+    echo -e "\033[1mGateway    :\033[0m $(_rel_obtener_gateway)"
+    echo -e "\033[0;36m----------------------------------------------------------------\033[0m"
+    echo -e "\033[1mInterfaces de Red:\033[0m"
+
+    local hay_red=0
+    while IFS='|' read -r iface state mac ipv4 ipv6; do
+        hay_red=1
+        if [ "$state" = "up" ]; then
+            echo -e "  * \033[1m$iface\033[0m [\033[0;32mCONECTADA\033[0m]"
+        else
+            echo -e "  * \033[1m$iface\033[0m [\033[1;33m$state\033[0m]"
+        fi
+        echo -e "    MAC  : \033[0;36m$mac\033[0m"
+        echo -e "    IPv4 : \033[0;32m$ipv4\033[0m"
+        if [ "$ipv6" != "Ninguna" ]; then
+            echo -e "    IPv6 : \033[0;31m$ipv6\033[0m"
+        fi
+    done < <(_rel_obtener_interfaces)
+
+    if [ "$hay_red" -eq 0 ]; then
+        echo "  No se detectaron placas de red físicas."
+    fi
+    echo -e "\033[0;36m================================================================\033[0m"
+}
+
+_rel_cambiar_hostname() {
+    local actual nuevo
+    actual=$(_rel_obtener_hostname)
+    echo ""
+    echo "--- CAMBIAR NOMBRE DE LA PC (HOSTNAME) ---"
+    echo "Nombre actual: $actual"
+    echo "Reglas: minúsculas, números y guion medio (-). Sin espacios. Ej: enf-guardia-01"
+    read -r -p "Escribí el nuevo nombre (vacío para cancelar): " nuevo
+    nuevo=$(echo "$nuevo" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+
+    [ -z "$nuevo" ] && { echo "Cancelado."; return 0; }
+    if ! [[ "$nuevo" =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$ ]]; then
+        echo -e "\033[0;31m[ERROR] Nombre inválido: '$nuevo'.\033[0m"
+        return 1
+    fi
+    if [ "$nuevo" = "$actual" ]; then
+        echo "El nombre ya es '$nuevo'."
+        return 0
+    fi
+
+    if command -v hostnamectl >/dev/null 2>&1; then
+        hostnamectl set-hostname "$nuevo"
+    else
+        echo "$nuevo" > /etc/hostname
+        hostname "$nuevo"
+    fi
+
+    if [ -f /etc/hosts ]; then
+        cp /etc/hosts "/etc/hosts.bak.$(date +%Y%m%d%H%M%S)"
+        if grep -qE "^127\.0\.1\.1[[:space:]]" /etc/hosts; then
+            sed -i -E "s/^127\.0\.1\.1[[:space:]].*/127.0.1.1\t${nuevo}/" /etc/hosts
+        else
+            echo -e "127.0.1.1\t${nuevo}" >> /etc/hosts
+        fi
+    fi
+    echo -e "\033[0;32m[OK] Hostname cambiado de '$actual' a '$nuevo'.\033[0m"
+    REL_ACCIONES+=("Hostname:$actual->$nuevo")
+    REL_REINICIO=1
+}
+
+_rel_desactivar_ipv6() {
+    echo ""
+    echo "--- DESACTIVAR IPv6 ---"
+    if [ "$(_rel_obtener_ipv6)" = "DESACTIVADO" ]; then
+        echo -e "\033[0;32m[OK] IPv6 ya está DESACTIVADO.\033[0m"
+        return 0
+    fi
+
+    cat << 'EOF' > /etc/sysctl.d/99-desactivar-ipv6.conf
+net.ipv6.conf.all.disable_ipv6 = 1
+net.ipv6.conf.default.disable_ipv6 = 1
+net.ipv6.conf.lo.disable_ipv6 = 1
+EOF
+    sysctl -p /etc/sysctl.d/99-desactivar-ipv6.conf >/dev/null 2>&1 || sysctl --system >/dev/null 2>&1
+
+    if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then
+        while IFS= read -r uuid; do
+            [ -n "$uuid" ] && nmcli connection modify "$uuid" ipv6.method disabled >/dev/null 2>&1 || true
+        done < <(nmcli -t -f UUID connection show 2>/dev/null)
+    fi
+
+    if [ "$(_rel_obtener_ipv6)" = "DESACTIVADO" ]; then
+        echo -e "\033[0;32m[OK] IPv6 desactivado correctamente.\033[0m"
+    else
+        echo -e "\033[1;33m[!] Guardado en /etc/sysctl.d/99-desactivar-ipv6.conf (se aplicará al reiniciar).\033[0m"
+        REL_REINICIO=1
+    fi
+    REL_ACCIONES+=("IPv6_Desactivado")
+}
+
+_rel_regenerar_machine_id() {
+    echo ""
+    echo "--- REGENERAR MACHINE-ID (PC CLONADA) ---"
+    echo "Machine-ID actual: $(_rel_obtener_machine_id)"
+    read -r -p "Hacé esto SOLO si esta PC fue clonada. ¿Generar nuevo Machine-ID? [s/N]: " resp
+    [[ ! "$resp" =~ ^[sS]$ ]] && { echo "Cancelado."; return 0; }
+
+    rm -f /etc/machine-id
+    if command -v systemd-machine-id-setup >/dev/null 2>&1; then
+        systemd-machine-id-setup >/dev/null 2>&1
+    elif command -v dbus-uuidgen >/dev/null 2>&1; then
+        dbus-uuidgen --ensure=/etc/machine-id
+    else
+        tr -dc 'a-f0-9' < /dev/urandom | head -c 32 > /etc/machine-id
+        echo "" >> /etc/machine-id
+    fi
+
+    if [ -e /var/lib/dbus/machine-id ] && [ ! -L /var/lib/dbus/machine-id ]; then
+        rm -f /var/lib/dbus/machine-id
+        ln -sf /etc/machine-id /var/lib/dbus/machine-id
+    fi
+
+    echo -e "\033[0;32m[OK] Nuevo Machine-ID:\033[0m $(_rel_obtener_machine_id)"
+    REL_ACCIONES+=("MachineID_Regenerado")
+    REL_REINICIO=1
+}
+
+_rel_guardar_reporte() {
+    local fecha host os mid ipv6_est gw macs ips acciones_str
+    local local_dir csv_local txt_local nas_dir="/mnt/hsbnas"
+    fecha=$(date '+%Y-%m-%d %H:%M:%S')
+    host=$(_rel_obtener_hostname)
+    os=$(_rel_obtener_os)
+    mid=$(_rel_obtener_machine_id)
+    ipv6_est=$(_rel_obtener_ipv6)
+    gw=$(_rel_obtener_gateway)
+    macs=$(_rel_obtener_interfaces | awk -F'|' '{print $1":"$3}' | paste -sd "; " -)
+    ips=$(_rel_obtener_interfaces | awk -F'|' '{print $1":"$4}' | paste -sd "; " -)
+    [ -z "$macs" ] && macs="Ninguna"
+    [ -z "$ips" ] && ips="Ninguna"
+
+    if [ ${#REL_ACCIONES[@]} -eq 0 ]; then
+        acciones_str="Solo_Relevamiento"
+    else
+        acciones_str=$(IFS=';'; echo "${REL_ACCIONES[*]}")
+    fi
+
+    # 1. Guardar localmente en $HOME (o /tmp si no tiene escritura)
+    local_dir="${HOME:-/tmp}"
+    [ ! -w "$local_dir" ] && local_dir="/tmp"
+    csv_local="$local_dir/relevamiento_enfermerias.csv"
+    txt_local="$local_dir/relevamiento_${host}_$(date +%Y%m%d_%H%M%S).txt"
+
+    [ ! -f "$csv_local" ] && echo "Fecha,Hostname,IPs,MACs,IPv6,Gateway,MachineID,SO,Acciones" > "$csv_local"
+    echo "\"$fecha\",\"$host\",\"$ips\",\"$macs\",\"$ipv6_est\",\"$gw\",\"$mid\",\"$os\",\"$acciones_str\"" >> "$csv_local"
+
+    {
+        echo "=========================================="
+        echo "REPORTE DE PC - ENFERMERIA"
+        echo "=========================================="
+        echo "Fecha      : $fecha"
+        echo "Hostname   : $host"
+        echo "Sistema    : $os"
+        echo "Machine-ID : $mid"
+        echo "IPv6       : $ipv6_est"
+        echo "Gateway    : $gw"
+        echo "Acciones   : $acciones_str"
+        echo "------------------------------------------"
+        _rel_obtener_interfaces | while IFS='|' read -r iface state mac ipv4 ipv6; do
+            echo "  - $iface ($state) | MAC: $mac | IPv4: $ipv4 | IPv6: $ipv6"
+        done
+        echo "=========================================="
+    } > "$txt_local"
+
+    echo ""
+    echo -e "\033[0;32m[OK] Reporte guardado localmente:\033[0m"
+    echo "  * $txt_local"
+    echo "  * $csv_local"
+
+    # 2. Si HSBNAS (/mnt/hsbnas) está montado y escribible, guardar también ahí centralizado
+    if [ -d "$nas_dir" ] && [ -w "$nas_dir" ]; then
+        local csv_nas="$nas_dir/relevamiento_enfermerias.csv"
+        [ ! -f "$csv_nas" ] && echo "Fecha,Hostname,IPs,MACs,IPv6,Gateway,MachineID,SO,Acciones" > "$csv_nas"
+        echo "\"$fecha\",\"$host\",\"$ips\",\"$macs\",\"$ipv6_est\",\"$gw\",\"$mid\",\"$os\",\"$acciones_str\"" >> "$csv_nas"
+        cp "$txt_local" "$nas_dir/" 2>/dev/null || true
+        echo -e "\033[0;32m[OK] También guardado en red (HSBNAS):\033[0m $csv_nas"
+    fi
+}
+
+relevamiento_enfermeria() {
+    REL_ACCIONES=()
+    REL_REINICIO=0
+    local opcion rc
+
+    while true; do
+        _rel_mostrar_resumen
+        echo ""
+        echo "1) Asistente guiado (revisa nombre, IPv6 y PC clonada paso a paso)"
+        echo "2) Cambiar nombre de la PC (Hostname)"
+        echo "3) Desactivar IPv6"
+        echo "4) Cambiar Machine-ID (solo si la PC es clonada)"
+        echo "5) Guardar reporte ahora (sin hacer cambios)"
+        echo "0) Guardar reporte y Salir"
+        echo ""
+        read -r -p "Elegí una opción [0-5]: " opcion
+
+        case "$opcion" in
+            1|2|3|4)
+                _rel_pedir_root
+                rc=$?
+                [ "$rc" -eq 2 ] && return 0
+                if [ "$rc" -eq 0 ]; then
+                    case "$opcion" in
+                        1)
+                            echo ""
+                            read -r -p "1) ¿Cambiar el nombre actual ($(_rel_obtener_hostname))? [s/N]: " r1
+                            [[ "$r1" =~ ^[sS]$ ]] && _rel_cambiar_hostname
+                            echo ""
+                            if [ "$(_rel_obtener_ipv6)" != "DESACTIVADO" ]; then
+                                read -r -p "2) IPv6 está ACTIVADO. ¿Desactivarlo ahora? [S/n]: " r2
+                                [[ ! "$r2" =~ ^[nN]$ ]] && _rel_desactivar_ipv6
+                            else
+                                echo "2) IPv6 ya está DESACTIVADO."
+                            fi
+                            echo ""
+                            read -r -p "3) ¿Esta PC fue CLONADA? (cambiar Machine-ID) [s/N]: " r3
+                            [[ "$r3" =~ ^[sS]$ ]] && _rel_regenerar_machine_id
+                            _rel_guardar_reporte
+                            ;;
+                        2) _rel_cambiar_hostname ;;
+                        3) _rel_desactivar_ipv6 ;;
+                        4) _rel_regenerar_machine_id ;;
+                    esac
+                fi
+                read -r -p "Presioná ENTER para continuar..." _
+                ;;
+            5)
+                _rel_guardar_reporte
+                read -r -p "Presioná ENTER para continuar..." _
+                ;;
+            0)
+                _rel_guardar_reporte
+                if [ "$REL_REINICIO" -eq 1 ]; then
+                    read -r -p "¿Querés reiniciar la PC ahora para aplicar los cambios? [s/N]: " rein
+                    [[ "$rein" =~ ^[sS]$ ]] && reboot
+                fi
+                return 0
+                ;;
+            *)
+                echo "Opción no válida."
+                sleep 1
+                ;;
+        esac
+    done
+}
+
+# Permitir entrar directo al módulo de relevamiento (usado al elevar a root)
+if [ "${1:-}" = "--relevamiento" ]; then
+    relevamiento_enfermeria
+    exit 0
+fi
 
 # Menú de selección de opciones
 cmd=(dialog --separate-output --checklist "Elige un opcion:" 24 78 20)
@@ -1129,6 +1497,7 @@ options=(0 "Actualizar Script" off
          20 "Instalar Wallpaper con datos del equipo (BGInfo HSB)" off
          21 "Instalar SIC DOC (Wine + ODBC SQL Server)" off
          22 "Instalar COMPRAS HSB (FoxPro 2.6 + Fuentes)" off
+         23 "Relevamiento de PC (IP, MAC, Hostname, IPv6, Machine-ID)" off
          )
 
 choices=$("${cmd[@]}" "${options[@]}" 2>&1 >/dev/tty)
@@ -1160,5 +1529,6 @@ do
         20) install_bginfo ;;
         21) install_sicdoc ;;
         22) install_compras ;;
+        23) relevamiento_enfermeria ;;
     esac
 done
