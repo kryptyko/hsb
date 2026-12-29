@@ -1355,7 +1355,7 @@ _rel_cargar_notas() {
 _rel_guardar_reporte() {
     local fecha host os mid ipv6_est gw macs ips acciones_str
     local ofi sw obs ofi_csv sw_csv obs_csv
-    local local_dir csv_local txt_local nas_dir="/mnt/hsbnas"
+    local local_dir csv_local txt_local
 
     if [ -z "$REL_OFICINA" ] && [ -z "$REL_SWITCH" ] && [ -z "$REL_OBS" ]; then
         local resp_notas
@@ -1426,16 +1426,7 @@ _rel_guardar_reporte() {
     echo "  * $txt_local"
     echo "  * $csv_local"
 
-    # 2. Si HSBNAS (/mnt/hsbnas) está montado y escribible, guardar también ahí centralizado
-    if [ -d "$nas_dir" ] && [ -w "$nas_dir" ]; then
-        local csv_nas="$nas_dir/relevamiento_enfermerias.csv"
-        [ ! -f "$csv_nas" ] && echo "$csv_header" > "$csv_nas"
-        echo "$csv_row" >> "$csv_nas"
-        cp "$txt_local" "$nas_dir/" 2>/dev/null || true
-        echo -e "\033[0;32m[OK] También guardado en red (HSBNAS):\033[0m $csv_nas"
-    fi
-
-    # 3. Enviar en línea a Google Sheets (Apps Script Webhook)
+    # 2. Enviar en línea a Google Sheets (Apps Script Webhook)
     local webhook_url="https://script.google.com/macros/s/AKfycbyx22_EIJEB8_RCK8H7q6xntsChyN56MdUrUJQFvES_RHIKDreH6YaFCUhgxptA4x-HoQ/exec"
     local tecnico_user="${SUDO_USER:-${USER:-root}}"
     if command -v curl &>/dev/null; then
